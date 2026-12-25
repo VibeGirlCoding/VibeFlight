@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.1.0 - 2026-12-24
+
+### Added
+
+- Added a full-screen aircraft details view with a Back button.
+- Added airline names inferred from recognized callsign prefixes, including Piedmont Airlines (PDT) and American Eagle (JIA).
+- Added squawk and departure/arrival airport codes to flight details. Route lookups use ADSBdb when an aircraft is selected, preferring IATA codes and falling back to ICAO codes.
+- Added compass directions to track information.
+- Added a themed startup screen with a creator byline and version number.
+
+### Fixed
+
+- Corrected the heap-size format specifier in serial logging.
+
 ## v1.0.1 - 2026-12-24
 
 ### Fixed

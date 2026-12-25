@@ -14,7 +14,7 @@ CYD lcd;
 LGFX_Sprite radar(&lcd);
 
 struct Plane {
-  String hex, call, type, reg;
+  String hex, call, type, reg, company, squawk;
   float dist, brg, track, gs;
   int alt, rate;
 };
@@ -23,6 +23,8 @@ Plane planes[MAX_PLANES];
 int count = 0;
 int rangeIdx = 1;
 String selected;              // hex of tapped plane; empty = none
+String routeCall, routeOrigin, routeDestination;
+bool routeLookupPending = false;
 String status = "Starting";
 bool alerting = false;
 String inZone;               // planes already announced
@@ -31,6 +33,7 @@ uint32_t wakeUntil = 0;
 void applySettings() {
   rangeIdx = opt[O_RANGE];
   selected = "";
+  routeLookupPending = false;
   count = 0;
   alerting = false;
   configTzTime(TZ_RULE[opt[O_TZ]], "pool.ntp.org", "time.nist.gov");
@@ -65,8 +68,95 @@ int current() {
   return -1;
 }
 
+static String companyFromCallsign(String callsign) {
+  struct Carrier {
+    const char *code;
+    const char *company;
+  };
+  static const Carrier carriers[] = {
+      {"UPS", "UPS Airlines"}, {"FDX", "FedEx Express"},
+      {"DAL", "Delta Air Lines"}, {"RYR", "Ryanair"},
+      {"PDT", "Piedmont Airlines"},
+      {"JIA", "American Eagle"},
+      {"AAL", "American Airlines"}, {"UAL", "United Airlines"},
+      {"SWA", "Southwest Airlines"}, {"JBU", "JetBlue Airways"},
+      {"ASA", "Alaska Airlines"}, {"NKS", "Spirit Airlines"},
+      {"FFT", "Frontier Airlines"}, {"AAY", "Allegiant Air"},
+      {"ACA", "Air Canada"}, {"BAW", "British Airways"},
+      {"DLH", "Lufthansa"}, {"EZY", "easyJet"},
+      {"WZZ", "Wizz Air"}, {"KLM", "KLM"},
+      {"AFR", "Air France"}, {"UAE", "Emirates"},
+      {"QTR", "Qatar Airways"}, {"THY", "Turkish Airlines"}};
+  callsign.trim();
+  callsign.toUpperCase();
+  for (const Carrier &carrier : carriers) {
+    size_t prefixLength = strlen(carrier.code);
+    if (callsign.startsWith(carrier.code) && callsign.length() > prefixLength &&
+        callsign[prefixLength] >= '0' && callsign[prefixLength] <= '9')
+      return carrier.company;
+  }
+  return "";
+}
+
 void draw() {
   int sel = current();
+  auto drawKey = [&](int x, int y, int w, int h, const String &text, uint16_t color) {
+    radar.fillRoundRect(x + 1, y + 1, w - 2, h - 2, 4, color);
+    radar.setTextColor(TFT_WHITE, color);
+    radar.setTextDatum(middle_center);
+    radar.drawString(text, x + w / 2, y + h / 2);
+    radar.setTextDatum(top_left);
+    radar.setTextColor(TFT_WHITE, TFT_BLACK);
+  };
+
+  if (sel >= 0) {
+    const Plane &p = planes[sel];
+    const char *dirs[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+    radar.fillScreen(TFT_BLACK);
+    radar.setTextColor(TFT_WHITE, TFT_BLACK);
+    radar.drawString("Flight details", 10, 8);
+    drawKey(246, 0, 74, 34, "Back", TFT_DARKGREY);
+    radar.drawLine(8, 38, 312, 38, TFT_DARKGREEN);
+
+    radar.setTextColor(TFT_CYAN, TFT_BLACK);
+    radar.drawString(p.call, 12, 45);
+    radar.setTextColor(TFT_WHITE, TFT_BLACK);
+    radar.drawString(p.company.isEmpty() ? "Unknown" : p.company, 12, 64);
+    radar.drawString(p.type + "  " + p.reg, 12, 83);
+    radar.drawString(p.squawk.isEmpty() ? "Unknown" : p.squawk, 166, 45);
+    radar.drawString(routeOrigin.isEmpty() ? "Loading..." : routeOrigin, 166, 64);
+    radar.drawString(routeDestination.isEmpty() ? "Loading..." : routeDestination, 166, 83);
+    radar.drawLine(8, 104, 312, 104, TFT_DARKGREEN);
+
+    auto field = [&](const char *label, const String &value, int x, int y) {
+      radar.setTextColor(TFT_GREEN, TFT_BLACK);
+      radar.drawString(label, x, y);
+      radar.setTextColor(TFT_WHITE, TFT_BLACK);
+      radar.drawString(value, x, y + 17);
+    };
+    field("ALTITUDE",
+          opt[O_UNITS] == 2 ? String((int)(p.alt * 0.3048)) + " m"
+                            : String(p.alt) + " ft",
+          12, 112);
+    field("VERTICAL TREND",
+          p.rate > 250 ? "Climbing" : p.rate < -250 ? "Descending" : "Level",
+          166, 112);
+    field("SPEED",
+          String((int)(p.gs * UNIT_PER_NM[opt[O_UNITS]])) + " " + SPEED_UNIT[opt[O_UNITS]],
+          12, 154);
+    field("DISTANCE",
+          String(p.dist, 1) + " " + DIST_UNIT[opt[O_UNITS]],
+          166, 154);
+    field("BEARING",
+          String((int)p.brg) + " deg " + dirs[((int)(p.brg + 22.5) / 45) % 8],
+          12, 196);
+    field("TRACK",
+          String((int)p.track) + " deg " + dirs[((int)(p.track + 22.5) / 45) % 8],
+          166, 196);
+    radar.pushSprite(0, 0);
+    return;
+  }
+
   radar.fillScreen(TFT_BLACK);
   radar.drawCircle(CX, CY, R, TFT_DARKGREEN);
   radar.drawCircle(CX, CY, R / 2, TFT_DARKGREEN);
@@ -76,7 +166,7 @@ void draw() {
   for (int i = 0; i < count; i++) {
     int x, y;
     toScreen(planes[i], x, y);
-    uint16_t c = i == sel ? TFT_YELLOW : TFT_CYAN;
+    uint16_t c = TFT_CYAN;
     float a = radians(planes[i].track);
     radar.fillCircle(x, y, 3, c);
     radar.drawLine(x, y, x + 10 * sin(a), y - 10 * cos(a), c);
@@ -87,35 +177,9 @@ void draw() {
   }
   radar.setTextColor(TFT_WHITE, TFT_BLACK);
   radar.drawString(String("Planes: ") + count + "  " + status, 4, 4);
-  auto drawKey = [&](int x, int y, int w, int h, const String &text, uint16_t color) {
-    radar.fillRoundRect(x + 1, y + 1, w - 2, h - 2, 4, color);
-    radar.setTextColor(TFT_WHITE, color);
-    radar.setTextDatum(middle_center);
-    radar.drawString(text, x + w / 2, y + h / 2);
-    radar.setTextDatum(top_left);
-    radar.setTextColor(TFT_WHITE, TFT_BLACK);
-  };
   drawKey(236, 0, 84, 20,
           String(RANGES[rangeIdx]) + " " + DIST_UNIT[opt[O_UNITS]], TFT_DARKGREY);
-  if (sel >= 0) {
-    Plane &p = planes[sel];
-    const char *dirs[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
-    radar.fillRoundRect(40, 20, 240, 190, 8, TFT_NAVY);
-    radar.drawRoundRect(40, 20, 240, 190, 8, TFT_CYAN);
-    radar.setTextColor(TFT_WHITE, TFT_NAVY);
-    radar.drawString("Flight details", 52, 29);
-    drawKey(244, 24, 28, 26, "X", TFT_MAROON);
-    int y = 58;
-    auto detail = [&](const String &s) { radar.drawString(s, 52, y); y += 22; };
-    detail(p.call);
-    detail(p.type + " " + p.reg);
-    detail(opt[O_UNITS] == 2 ? String((int)(p.alt * 0.3048)) + " m" : String(p.alt) + " ft");
-    detail(p.rate > 250 ? "Climbing" : p.rate < -250 ? "Descending" : "Level");
-    detail(String((int)(p.gs * UNIT_PER_NM[opt[O_UNITS]])) + " " + SPEED_UNIT[opt[O_UNITS]]);
-    detail(String(p.dist, 1) + " " + DIST_UNIT[opt[O_UNITS]] + " " + dirs[((int)(p.brg + 22.5) / 45) % 8]);
-  } else {
-    drawKey(4, 212, 78, 26, "Settings", TFT_DARKGREY);
-  }
+  drawKey(4, 212, 78, 26, "Settings", TFT_DARKGREY);
   radar.pushSprite(0, 0);
 }
 
@@ -129,11 +193,12 @@ void fetch() {
   http.begin(client, url);
   http.setUserAgent("CYD-PlaneTracker/1.0");
   int code = http.GET();
-  Serial.printf("GET %d heap %u\n", code, ESP.getFreeHeap());
+  Serial.printf("GET %d heap %lu\n", code,
+                static_cast<unsigned long>(ESP.getFreeHeap()));
   if (code != 200) { status = String("HTTP ") + code; http.end(); return; }
 
   JsonDocument filter, doc;
-  for (const char *k : {"hex", "flight", "t", "r", "lat", "lon", "alt_baro",
+  for (const char *k : {"hex", "flight", "t", "r", "squawk", "lat", "lon", "alt_baro",
                         "gs", "track", "baro_rate"})
     filter["ac"][0][k] = true;
   String payload = http.getString();
@@ -159,8 +224,10 @@ void fetch() {
     p.call = a["flight"] | "";
     p.call.trim();
     if (p.call.isEmpty()) p.call = p.hex;
+    p.company = companyFromCallsign(p.call);
     p.type = a["t"] | "?";
     p.reg = a["r"] | "";
+    p.squawk = a["squawk"] | "";
     p.alt = a["alt_baro"];
     p.gs = a["gs"] | 0.0;
     p.track = a["track"] | 0.0;
@@ -179,6 +246,96 @@ void fetch() {
   status = "Live";
 }
 
+void lookupRoute() {
+  int sel = current();
+  if (sel < 0) return;
+  String call = routeCall;
+  call.trim();
+  call.toUpperCase();
+  if (call.isEmpty() || call == planes[sel].hex) {
+    routeOrigin = routeDestination = "Unknown";
+    return;
+  }
+  for (size_t i = 0; i < call.length(); i++) {
+    if (!((call[i] >= 'A' && call[i] <= 'Z') || (call[i] >= '0' && call[i] <= '9'))) {
+      routeOrigin = routeDestination = "Unknown";
+      Serial.println("Skipping route lookup for invalid callsign");
+      return;
+    }
+  }
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+  String url = "https://api.adsbdb.com/v0/callsign/" + call;
+  if (!http.begin(client, url)) {
+    routeOrigin = routeDestination = "Unavailable";
+    Serial.println("Could not start route lookup");
+    return;
+  }
+  http.setUserAgent("CYD-PlaneTracker/1.0");
+  int code = http.GET();
+  if (code != 200) {
+    Serial.printf("Route GET %d\n", code);
+    routeOrigin = routeDestination = code == 404 ? "Unknown" : "Unavailable";
+    http.end();
+    return;
+  }
+
+  String payload = http.getString();
+  http.end();
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, payload);
+  if (err) {
+    Serial.printf("Bad route data: %s\n", err.c_str());
+    routeOrigin = routeDestination = "Unavailable";
+    return;
+  }
+  if (doc["response"]["flightroute"].isNull()) {
+    routeOrigin = routeDestination = "Unknown";
+    return;
+  }
+  routeOrigin = doc["response"]["flightroute"]["origin"]["iata_code"] | "";
+  if (routeOrigin.isEmpty())
+    routeOrigin = doc["response"]["flightroute"]["origin"]["icao_code"] | "";
+  routeDestination = doc["response"]["flightroute"]["destination"]["iata_code"] | "";
+  if (routeDestination.isEmpty())
+    routeDestination = doc["response"]["flightroute"]["destination"]["icao_code"] | "";
+  if (routeOrigin.isEmpty()) routeOrigin = "Unknown";
+  if (routeDestination.isEmpty()) routeDestination = "Unknown";
+}
+
+void showLoadingScreen() {
+  radar.fillScreen(TFT_BLACK);
+  const int x = 160, y = 112;
+  radar.drawCircle(x, y, 66, TFT_DARKGREEN);
+  radar.drawCircle(x, y, 44, TFT_DARKGREEN);
+  radar.drawCircle(x, y, 22, TFT_DARKGREEN);
+  radar.drawLine(x - 66, y, x + 66, y, TFT_DARKGREEN);
+  radar.drawLine(x, y - 66, x, y + 66, TFT_DARKGREEN);
+  radar.drawLine(x, y - 32, x, y + 26, TFT_CYAN);
+  radar.drawLine(x, y - 25, x - 24, y + 1, TFT_CYAN);
+  radar.drawLine(x, y - 25, x + 24, y + 1, TFT_CYAN);
+  radar.drawLine(x - 24, y + 1, x - 9, y - 2, TFT_CYAN);
+  radar.drawLine(x + 24, y + 1, x + 9, y - 2, TFT_CYAN);
+  radar.drawLine(x - 13, y + 20, x + 13, y + 20, TFT_CYAN);
+
+  radar.setTextDatum(middle_center);
+  radar.setTextColor(TFT_WHITE, TFT_BLACK);
+  radar.drawString("VibeFlight", x, 18);
+  radar.setTextColor(TFT_GREEN, TFT_BLACK);
+  radar.drawString("By: VibeGirlCoding and Copilot", x, 36);
+  radar.setTextColor(TFT_CYAN, TFT_BLACK);
+  radar.drawString("Watching the skies above you", x, 197);
+  radar.setTextColor(TFT_GREEN, TFT_BLACK);
+  radar.drawString("Loading nearby aircraft...", x, 220);
+  radar.setTextDatum(top_left);
+  radar.setTextColor(TFT_DARKGREY, TFT_BLACK);
+  const String version = "v1.1.0";
+  radar.drawString(version, 316 - radar.textWidth(version), 223);
+  radar.pushSprite(0, 0);
+}
+
 void setup() {
   Serial.begin(115200);
   lcd.init();
@@ -194,6 +351,7 @@ void setup() {
   }
   settingsStart();
   applySettings();
+  showLoadingScreen();
 }
 
 void loop() {
@@ -220,6 +378,13 @@ void loop() {
     draw();
     last = millis();
   }
+  if (routeLookupPending) {
+    routeLookupPending = false;
+    if (!selected.isEmpty() && current() >= 0) {
+      lookupRoute();
+      draw();
+    }
+  }
   digitalWrite(4, !(alerting && millis() / 300 % 2));  // flash red
   bool dark = isNight() && millis() > wakeUntil;
   int targetBrightness = dark ? NIGHT_LEVEL[opt[O_NIGHT]] : brightness;
@@ -235,10 +400,8 @@ void loop() {
     if (dark) was = true;            // the waking tap does nothing else
   }
   if (touched && !was) {
-    if (!selected.isEmpty() && x >= 244 && x < 272 && y >= 24 && y < 50) {
-      selected = "";
-    } else if (!selected.isEmpty() && x >= 40 && x < 280 && y >= 20 && y < 210) {
-      // Ignore taps inside the open details window.
+    if (!selected.isEmpty()) {
+      if (x >= 246 && x < 320 && y < 34) selected = "";
     } else if (x < 84 && y >= 212) {
       settingsMenu();
       applySettings();
@@ -256,6 +419,12 @@ void loop() {
         toScreen(planes[i], px, py);
         float d = hypot(x - px, y - py);
         if (d < best) { best = d; selected = planes[i].hex; }
+      }
+      if (!selected.isEmpty()) {
+        int sel = current();
+        routeCall = planes[sel].call;
+        routeOrigin = routeDestination = "";
+        routeLookupPending = true;
       }
     }
     draw();
