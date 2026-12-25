@@ -85,22 +85,28 @@ void draw() {
     int labelY = constrain(y - 4, 0, 224);
     radar.drawString(planes[i].call, labelX, labelY);
   }
-  radar.pushSprite(0, 0);
-
-  lcd.setTextColor(TFT_WHITE, TFT_BLACK);
-  lcd.drawString(String("Planes: ") + count + "  " + status, 4, 4);
-  key(236, 0, 84, 20,
-      String(RANGES[rangeIdx]) + " " + DIST_UNIT[opt[O_UNITS]], TFT_DARKGREY);
+  radar.setTextColor(TFT_WHITE, TFT_BLACK);
+  radar.drawString(String("Planes: ") + count + "  " + status, 4, 4);
+  auto drawKey = [&](int x, int y, int w, int h, const String &text, uint16_t color) {
+    radar.fillRoundRect(x + 1, y + 1, w - 2, h - 2, 4, color);
+    radar.setTextColor(TFT_WHITE, color);
+    radar.setTextDatum(middle_center);
+    radar.drawString(text, x + w / 2, y + h / 2);
+    radar.setTextDatum(top_left);
+    radar.setTextColor(TFT_WHITE, TFT_BLACK);
+  };
+  drawKey(236, 0, 84, 20,
+          String(RANGES[rangeIdx]) + " " + DIST_UNIT[opt[O_UNITS]], TFT_DARKGREY);
   if (sel >= 0) {
     Plane &p = planes[sel];
     const char *dirs[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
-    lcd.fillRoundRect(40, 20, 240, 190, 8, TFT_NAVY);
-    lcd.drawRoundRect(40, 20, 240, 190, 8, TFT_CYAN);
-    lcd.setTextColor(TFT_WHITE, TFT_NAVY);
-    lcd.drawString("Flight details", 52, 29);
-    key(244, 24, 28, 26, "X", TFT_MAROON);
+    radar.fillRoundRect(40, 20, 240, 190, 8, TFT_NAVY);
+    radar.drawRoundRect(40, 20, 240, 190, 8, TFT_CYAN);
+    radar.setTextColor(TFT_WHITE, TFT_NAVY);
+    radar.drawString("Flight details", 52, 29);
+    drawKey(244, 24, 28, 26, "X", TFT_MAROON);
     int y = 58;
-    auto detail = [&](const String &s) { lcd.drawString(s, 52, y); y += 22; };
+    auto detail = [&](const String &s) { radar.drawString(s, 52, y); y += 22; };
     detail(p.call);
     detail(p.type + " " + p.reg);
     detail(opt[O_UNITS] == 2 ? String((int)(p.alt * 0.3048)) + " m" : String(p.alt) + " ft");
@@ -108,8 +114,9 @@ void draw() {
     detail(String((int)(p.gs * UNIT_PER_NM[opt[O_UNITS]])) + " " + SPEED_UNIT[opt[O_UNITS]]);
     detail(String(p.dist, 1) + " " + DIST_UNIT[opt[O_UNITS]] + " " + dirs[((int)(p.brg + 22.5) / 45) % 8]);
   } else {
-    key(4, 212, 78, 26, "Settings");
+    drawKey(4, 212, 78, 26, "Settings", TFT_DARKGREY);
   }
+  radar.pushSprite(0, 0);
 }
 
 void fetch() {
@@ -193,6 +200,7 @@ void loop() {
   static uint32_t last = 0;
   static bool was = false;
   static uint32_t online = 0;
+  static int appliedBrightness = -1;
   if (WiFi.status() == WL_CONNECTED) online = millis();
   if (digitalRead(0) == LOW) {   // BOOT: tap = settings, hold 1 s = calibrate
     uint32_t t = millis();
@@ -214,7 +222,11 @@ void loop() {
   }
   digitalWrite(4, !(alerting && millis() / 300 % 2));  // flash red
   bool dark = isNight() && millis() > wakeUntil;
-  lcd.setBrightness(dark ? NIGHT_LEVEL[opt[O_NIGHT]] : brightness);
+  int targetBrightness = dark ? NIGHT_LEVEL[opt[O_NIGHT]] : brightness;
+  if (targetBrightness != appliedBrightness) {
+    lcd.setBrightness(targetBrightness);
+    appliedBrightness = targetBrightness;
+  }
 
   int32_t x, y;
   bool touched = lcd.getTouch(&x, &y);
