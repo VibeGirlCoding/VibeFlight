@@ -25,8 +25,6 @@ static bool waitTap(int32_t &x, int32_t &y, uint32_t timeout = 0) {
 }
 
 static bool tryConnect(const String &ssid, const String &pass) {
-  lcd.fillScreen(TFT_BLACK);
-  lcd.drawString("Connecting to " + ssid, 10, 110);
   WiFi.disconnect();
   delay(100);
   WiFi.begin(ssid.c_str(), pass.c_str());

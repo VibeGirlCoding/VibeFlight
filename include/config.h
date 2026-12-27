@@ -1,2 +1,2 @@
 #pragma once
-#define REFRESH_MS 10000
+#define REFRESH_MS 15000

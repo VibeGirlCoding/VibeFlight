@@ -2,19 +2,19 @@
 
 VibeFlight is an ESP32-based aircraft radar for a Cheap Yellow Display (CYD). It retrieves nearby aircraft from the public [adsb.lol](https://adsb.lol/) API and plots them on the CYD's touchscreen.
 
-**Current version: v1.1.0** · [Release notes](RELEASE_NOTES_v1.1.0.md) · [Changelog](CHANGELOG.md)
+**Current version: v1.2.0** · [Release notes](RELEASE_NOTES_v1.2.0.md) · [Changelog](CHANGELOG.md)
 
 ## Features
 
 - Full-screen radar with a label beside each aircraft blip
 - Themed startup screen crediting VibeGirlCoding and Copilot while nearby aircraft data loads
-- Select a blip to view full-screen details: callsign, recognized airline, type, registration, squawk, route airports, altitude, vertical trend, speed, distance, bearing, and track
+- Select a blip to view full-screen details: callsign, recognized airline, type, registration, squawk, route airports, altitude, vertical trend, speed, distance, bearing, and track. Tap a route airport code to see its name.
 - Airline names are inferred from recognized callsign prefixes; unrecognized airlines are shown as unknown
 - Configurable range, units, altitude filter, proximity alerts, time zone, and night-dimming options
 - Touchscreen controls, with the BOOT button as an alternative way to open settings
 - Wi-Fi credentials and preferences saved in ESP32 non-volatile storage
 
-Aircraft data refreshes every 10 seconds. The display shows up to the 40 closest aircraft within the selected range. Aircraft without a position or barometric altitude are omitted.
+Aircraft data refreshes every 15 seconds. The display shows up to the 40 closest aircraft within the selected range. Aircraft without a position or barometric altitude are omitted.
 
 ## Hardware
 

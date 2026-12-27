@@ -24,6 +24,8 @@ int count = 0;
 int rangeIdx = 1;
 String selected;              // hex of tapped plane; empty = none
 String routeCall, routeOrigin, routeDestination;
+String routeOriginName, routeDestinationName, airportPopupName;
+bool airportPopupVisible = false;
 bool routeLookupPending = false;
 String status = "Starting";
 bool alerting = false;
@@ -98,6 +100,49 @@ static String companyFromCallsign(String callsign) {
   return "";
 }
 
+static void drawAirportPopup(const String &name) {
+  const int x = 10, y = 76, w = 300, h = 88;
+  radar.fillRoundRect(x, y, w, h, 6, TFT_DARKGREY);
+  radar.drawRoundRect(x, y, w, h, 6, TFT_GREEN);
+  radar.setTextDatum(middle_center);
+  radar.setTextColor(TFT_GREEN, TFT_DARKGREY);
+  radar.drawString("Airport", 160, 90);
+
+  String lines[3], line, remaining = name;
+  int lineCount = 0;
+  bool truncated = false;
+  while (remaining.length() && lineCount < 3) {
+    int split = remaining.indexOf(' ');
+    String word = split < 0 ? remaining : remaining.substring(0, split);
+    String candidate = line.isEmpty() ? word : line + " " + word;
+    if (!line.isEmpty() && radar.textWidth(candidate) > 280) {
+      lines[lineCount++] = line;
+      line = word;
+      if (lineCount == 3) {
+        truncated = true;
+        break;
+      }
+    } else {
+      line = candidate;
+    }
+    remaining = split < 0 ? "" : remaining.substring(split + 1);
+  }
+  if (line.length() && lineCount < 3) lines[lineCount++] = line;
+  if ((truncated || remaining.length()) && lineCount) {
+    while (lines[lineCount - 1].length() &&
+           radar.textWidth(lines[lineCount - 1] + "...") > 280)
+      lines[lineCount - 1].remove(lines[lineCount - 1].length() - 1);
+    lines[lineCount - 1] += "...";
+  }
+
+  radar.setTextColor(TFT_WHITE, TFT_DARKGREY);
+  int firstY = lineCount == 1 ? 119 : lineCount == 2 ? 112 : 105;
+  for (int i = 0; i < lineCount; i++)
+    radar.drawString(lines[i], 160, firstY + i * 15);
+  radar.setTextDatum(top_left);
+  radar.setTextColor(TFT_WHITE, TFT_BLACK);
+}
+
 void draw() {
   int sel = current();
   auto drawKey = [&](int x, int y, int w, int h, const String &text, uint16_t color) {
@@ -124,8 +169,10 @@ void draw() {
     radar.drawString(p.company.isEmpty() ? "Unknown" : p.company, 12, 64);
     radar.drawString(p.type + "  " + p.reg, 12, 83);
     radar.drawString(p.squawk.isEmpty() ? "Unknown" : p.squawk, 166, 45);
+    radar.setTextColor(TFT_CYAN, TFT_BLACK);
     radar.drawString(routeOrigin.isEmpty() ? "Loading..." : routeOrigin, 166, 64);
     radar.drawString(routeDestination.isEmpty() ? "Loading..." : routeDestination, 166, 83);
+    radar.setTextColor(TFT_WHITE, TFT_BLACK);
     radar.drawLine(8, 104, 312, 104, TFT_DARKGREEN);
 
     auto field = [&](const char *label, const String &value, int x, int y) {
@@ -153,6 +200,7 @@ void draw() {
     field("TRACK",
           String((int)p.track) + " deg " + dirs[((int)(p.track + 22.5) / 45) % 8],
           166, 196);
+    if (airportPopupVisible) drawAirportPopup(airportPopupName);
     radar.pushSprite(0, 0);
     return;
   }
@@ -249,6 +297,7 @@ void fetch() {
 void lookupRoute() {
   int sel = current();
   if (sel < 0) return;
+  routeOriginName = routeDestinationName = "";
   String call = routeCall;
   call.trim();
   call.toUpperCase();
@@ -301,6 +350,8 @@ void lookupRoute() {
   routeDestination = doc["response"]["flightroute"]["destination"]["iata_code"] | "";
   if (routeDestination.isEmpty())
     routeDestination = doc["response"]["flightroute"]["destination"]["icao_code"] | "";
+  routeOriginName = doc["response"]["flightroute"]["origin"]["name"] | "";
+  routeDestinationName = doc["response"]["flightroute"]["destination"]["name"] | "";
   if (routeOrigin.isEmpty()) routeOrigin = "Unknown";
   if (routeDestination.isEmpty()) routeDestination = "Unknown";
 }
@@ -331,7 +382,7 @@ void showLoadingScreen() {
   radar.drawString("Loading nearby aircraft...", x, 220);
   radar.setTextDatum(top_left);
   radar.setTextColor(TFT_DARKGREY, TFT_BLACK);
-  const String version = "v1.1.0";
+  const String version = "v1.2.0";
   radar.drawString(version, 316 - radar.textWidth(version), 223);
   radar.pushSprite(0, 0);
 }
@@ -349,9 +400,9 @@ void setup() {
     pinMode(pin, OUTPUT);
     digitalWrite(pin, HIGH);
   }
+  showLoadingScreen();
   settingsStart();
   applySettings();
-  showLoadingScreen();
 }
 
 void loop() {
@@ -401,7 +452,26 @@ void loop() {
   }
   if (touched && !was) {
     if (!selected.isEmpty()) {
-      if (x >= 246 && x < 320 && y < 34) selected = "";
+      if (x >= 246 && x < 320 && y < 34) {
+        selected = "";
+        airportPopupVisible = false;
+      } else if (airportPopupVisible) {
+        airportPopupVisible = false;
+      } else if (x >= 160 && y >= 58 && y < 78 &&
+                 !routeOrigin.isEmpty() && routeOrigin != "Unknown" &&
+                 routeOrigin != "Unavailable") {
+        airportPopupName = routeOriginName.isEmpty()
+                               ? "Airport name unavailable"
+                               : routeOriginName;
+        airportPopupVisible = true;
+      } else if (x >= 160 && y >= 78 && y < 99 &&
+                 !routeDestination.isEmpty() && routeDestination != "Unknown" &&
+                 routeDestination != "Unavailable") {
+        airportPopupName = routeDestinationName.isEmpty()
+                               ? "Airport name unavailable"
+                               : routeDestinationName;
+        airportPopupVisible = true;
+      }
     } else if (x < 84 && y >= 212) {
       settingsMenu();
       applySettings();
@@ -424,6 +494,8 @@ void loop() {
         int sel = current();
         routeCall = planes[sel].call;
         routeOrigin = routeDestination = "";
+        routeOriginName = routeDestinationName = airportPopupName = "";
+        airportPopupVisible = false;
         routeLookupPending = true;
       }
     }

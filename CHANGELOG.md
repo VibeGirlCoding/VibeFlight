@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.2.0 - 2026-12-26
+
+### Added
+
+- Show an airport's name in a popup when its origin or destination code is tapped.
+
+### Changed
+
+- Display the startup screen as soon as the display initializes and leave it visible while Wi-Fi connects; remove the "Connecting to ..." message.
+- Refresh aircraft data and the display every 15 seconds, reducing API polling from every 10 seconds.
+
 ## v1.1.0 - 2026-12-24
 
 ### Added
